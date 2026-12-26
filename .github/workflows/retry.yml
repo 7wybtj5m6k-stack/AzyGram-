@@ -1,0 +1,49 @@
+name: Auto retry
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+concurrency:
+  group: auto-retry
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Run Build mod until a Mac is free
+        run: |
+          latest() {
+            gh run list --workflow build.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0'
+          }
+          for attempt in $(seq 1 16); do
+            before=$(latest)
+            gh workflow run build.yml --ref main
+            id=$before
+            for i in $(seq 1 30); do
+              sleep 10
+              id=$(latest)
+              [ "$id" != "$before" ] && break
+            done
+            [ "$id" != "$before" ] || { echo "Run did not appear"; exit 1; }
+            echo "Attempt $attempt: run $id"
+            until [ "$(gh run view "$id" --json status --jq .status)" = "completed" ]; do
+              sleep 60
+            done
+            result=$(gh run view "$id" --json conclusion --jq .conclusion)
+            steps=$(gh run view "$id" --json jobs --jq '[.jobs[].steps[]?] | length')
+            if [ "$result" = "success" ]; then
+              echo "Done: download mod-ipa from run $id"
+              exit 0
+            fi
+            # Если шаги были, значит Mac дали и это настоящая ошибка: не повторяем
+            if [ "$result" = "cancelled" ] || [ "$steps" -gt 0 ]; then
+              echo "Stopped: $result. Check the log of run $id"
+              exit 1
+            fi
+            sleep 300
+          done
+          echo "No free Mac after 16 attempts"
+          exit 1
