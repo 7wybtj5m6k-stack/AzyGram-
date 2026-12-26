@@ -1,0 +1,57 @@
+name: Build mod
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Telegram sources
+        run: git clone --depth=1 --recursive --shallow-submodules https://github.com/TelegramMessenger/Telegram-iOS.git tg
+      - name: Add mod and API keys
+        env:
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+        run: |
+          cp WinterOverlay.swift tg/submodules/TelegramUI/Sources/
+          cat > patch.py << 'EOF'
+          import os, re
+          path = 'tg/submodules/TelegramUI/Sources/AppDelegate.swift'
+          code = open(path).read()
+          code, count = re.subn(r'(\n[ \t]*)self\.window = window\b', r'\1self.window = window\1WinterOverlay.shared.start(in: window)', code, count=1)
+          assert count == 1, 'AppDelegate: line not found'
+          open(path, 'w').write(code)
+          path = 'tg/build-system/appstore-configuration.json'
+          config = open(path).read()
+          for key, env in (('api_id', 'API_ID'), ('api_hash', 'API_HASH')):
+              value = os.environ[env].strip()
+              assert value, env + ' secret is empty'
+              config, count = re.subn(r'("%s":\s*")[^"]*(")' % key, lambda m: m[1] + value + m[2], config)
+              assert count == 1, key + ' not found'
+          open(path, 'w').write(config)
+          path = 'tg/Telegram/BUILD'
+          code = open(path).read()
+          code, count = re.subn(r'(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)', r'\1AzyGram\2', code)
+          print('app name replaced:', count)
+          open(path, 'w').write(code)
+          EOF
+          python3 patch.py
+      - name: Build
+        working-directory: tg
+        run: |
+          XCODE=$(python3 -c "import json; print(json.load(open('versions.json'))['xcode'])")
+          if [ -d "/Applications/Xcode_$XCODE.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
+          fi
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py --overrideXcodeVersion --cacheDir="$HOME/bazel-cache" build \
+            --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 --buildNumber=100001
+          cp bazel-out/applebin_ios-ios_arm*/bin/Telegram/Telegram.ipa ../Mod.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-ipa
+          path: Mod.ipa
+          retention-days: 1
