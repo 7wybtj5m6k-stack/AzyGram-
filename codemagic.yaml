@@ -61,6 +61,6 @@ workflows:
             --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 --buildNumber=100001
-          cp bazel-out/applebin_ios-ios_arm*/bin/Telegram/Telegram.ipa ../AzyGram.ipa
+          cp bazel-bin/Telegram/Telegram.ipa ../AzyGram.ipa
     artifacts:
       - AzyGram.ipa
