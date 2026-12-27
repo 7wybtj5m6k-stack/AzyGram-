@@ -15,7 +15,7 @@ workflows:
           set -e
           cp WinterOverlay.swift tg/submodules/TelegramUI/Sources/
           cat > patch.py << 'EOF'
-          import os, re
+          import glob, os, re
           def patch(path, pattern, repl, required=True):
               text, count = re.subn(pattern, repl, open(path).read(), count=1)
               print(path, 'replaced:', count)
@@ -32,6 +32,12 @@ workflows:
           patch('tg/Telegram/BUILD',
                 r'(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)',
                 r'\1AzyGram\2', required=False)
+          # Тестовые профили подписи Telegram просрочены, а IPA всё равно переподписывается сигнером
+          found = glob.glob('tg/**/plisttool/plisttool.py', recursive=True)
+          assert found, 'plisttool.py not found'
+          for path in found:
+              patch(path, r'raise\s+PlistToolError\(\s*ENTITLEMENTS_PROFILE_HAS_EXPIRED',
+                    '(ENTITLEMENTS_PROFILE_HAS_EXPIRED')
           EOF
           python3 patch.py
       - name: Install Metal Toolchain
