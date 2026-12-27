@@ -1,0 +1,51 @@
+workflows:
+  azygram:
+    name: AzyGram
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+      groups:
+        - telegram
+    scripts:
+      - name: Download Telegram sources
+        script: git clone --depth=1 --recursive --shallow-submodules https://github.com/TelegramMessenger/Telegram-iOS.git tg
+      - name: Add mod and API keys
+        script: |
+          set -e
+          cp WinterOverlay.swift tg/submodules/TelegramUI/Sources/
+          cat > patch.py << 'EOF'
+          import os, re
+          def patch(path, pattern, repl, required=True):
+              text, count = re.subn(pattern, repl, open(path).read(), count=1)
+              print(path, 'replaced:', count)
+              assert count == 1 or not required, path + ': not found'
+              open(path, 'w').write(text)
+          patch('tg/submodules/TelegramUI/Sources/AppDelegate.swift',
+                r'(\n[ \t]*)self\.window = window\b',
+                r'\1self.window = window\1WinterOverlay.shared.start(in: window)')
+          for key, env in (('api_id', 'API_ID'), ('api_hash', 'API_HASH')):
+              value = os.environ[env].strip()
+              assert value, env + ' is empty'
+              patch('tg/build-system/appstore-configuration.json',
+                    r'("%s":\s*")[^"]*(")' % key, lambda m: m[1] + value + m[2])
+          patch('tg/Telegram/BUILD',
+                r'(<key>CFBundleDisplayName</key>\s*<string>)Telegram(</string>)',
+                r'\1AzyGram\2', required=False)
+          EOF
+          python3 patch.py
+      - name: Build
+        script: |
+          set -e
+          cd tg
+          XCODE=$(python3 -c "import json; print(json.load(open('versions.json'))['xcode'])")
+          APP=$(ls -d /Applications/Xcode*"$XCODE"*.app 2>/dev/null | head -1 || true)
+          if [ -n "$APP" ]; then sudo xcode-select -s "$APP"; fi
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py --overrideXcodeVersion --cacheDir="$HOME/bazel-cache" build \
+            --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 --buildNumber=100001
+          cp bazel-out/applebin_ios-ios_arm*/bin/Telegram/Telegram.ipa ../AzyGram.ipa
+    artifacts:
+      - AzyGram.ipa
