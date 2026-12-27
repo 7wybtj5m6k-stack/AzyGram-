@@ -45,6 +45,13 @@ workflows:
       - name: Build
         script: |
           set -e
+          # ccache не виден внутри сборщика и ломает td, поэтому убираем его с этой временной машины
+          for c in $(which -a ccache || true) /opt/homebrew/bin/ccache /usr/local/bin/ccache; do
+            if [ -e "$c" ]; then sudo mv "$c" "$c.off"; fi
+          done
+          # sysctl лежит в /usr/sbin, а сборщик там не ищет
+          sudo mkdir -p /usr/local/bin
+          sudo ln -sf /usr/sbin/sysctl /usr/local/bin/sysctl
           cd tg
           XCODE=$(python3 -c "import json; print(json.load(open('versions.json'))['xcode'])")
           APP=$(ls -d /Applications/Xcode*"$XCODE"*.app 2>/dev/null | head -1 || true)
